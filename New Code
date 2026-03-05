@@ -1,0 +1,222 @@
+install.packages(c("deSolve", "ggplot2", "lhs", "gridExtra", "dplyr"), quiet=TRUE)
+
+library(deSolve)
+library(ggplot2)
+library(lhs)
+library(gridExtra)
+library(dplyr)
+
+setwd("/content")
+dir.create("/content/Plots", showWarnings=FALSE)
+
+pop  <- 100000
+prev <- 500
+
+transmission_model <- function(times, states, parameters) {
+  with(as.list(c(states, parameters)), {
+    N    <- S + I + nTB + aTB + sTB + Tp + Rm + Rt
+    foi  <- beta * (t*aTB + sTB) / N
+
+    dS   <- -(foi + mu)*S   + infclr*I  + mu*N + mustb*sTB
+    dI   <- -(infclr + infntb + infatb + mu)*I + foi*(S + p*Rm + r*Rt)
+    dnTB <- -(ntbrec + ntbatb + mu)*nTB + infntb*I  + atbntb*aTB
+    daTB <- -(atbntb + atbstb + mu)*aTB + infatb*I  + ntbatb*nTB + stbatb*sTB
+    dsTB <- -(stbatb + stbtrt + mustb + mu)*sTB + atbstb*aTB
+    dTp  <- -(trtrec + mu)*Tp + stbtrt*sTB
+    dRm  <- -(foi*p  + mu)*Rm + ntbrec*nTB
+    dRt  <- -(foi*r  + mu)*Rt + trtrec*Tp
+    dMs  <- mustb*sTB
+
+    list(c(dS,dI,dnTB,daTB,dsTB,dTp,dRm,dRt,dMs))
+  })
+}
+
+fixed_params <- data.frame(
+  beta   = c(2.60, 2.45, 2.75, 2.50, 2.65),
+  t      = c(0.75, 0.80, 0.70, 0.85, 0.78),
+  p      = c(0.20, 0.22, 0.18, 0.25, 0.21),
+  r      = c(3.00, 2.80, 3.20, 2.90, 3.10),
+  infclr = c(1.50, 1.80, 1.20, 1.60, 1.40)/12,
+  ntbrec = c(0.18, 0.17, 0.19, 0.18, 0.17)/12,
+  infntb = c(0.10, 0.09, 0.11, 0.10, 0.09)/12,
+  infatb = c(0.04, 0.03, 0.05, 0.04, 0.04)/12,
+  ntbatb = c(0.24, 0.23, 0.25, 0.24, 0.23)/12,
+  atbntb = c(1.58, 1.50, 1.65, 1.55, 1.60)/12,
+  atbstb = c(0.72, 0.68, 0.76, 0.70, 0.74)/12,
+  stbatb = c(0.57, 0.54, 0.60, 0.56, 0.58)/12,
+  stbtrt = c(0.67, 0.65, 0.69, 0.67, 0.66)/12,
+  mustb  = c(0.33, 0.31, 0.35, 0.32, 0.34)/12
+)
+
+states_base <- c(
+  S=pop*.75-prev*5, I=pop*.25,
+  nTB=prev*4, aTB=prev/2, sTB=prev/2,
+  Tp=0, Rm=0, Rt=0, Ms=0)
+
+good_params <- list()
+for(i in 1:nrow(fixed_params)){
+  params_i <- c(as.list(fixed_params[i,]), mu=0.0137/12, trtrec=1/6)
+  tryCatch({
+    run <- as.data.frame(ode(func=transmission_model, y=states_base, parms=params_i, times=seq(0,5000,10), method="lsoda"))
+    p1 <- run$aTB[421] + run$sTB[421]
+    good_params[[length(good_params)+1]] <- list(params=params_i, run=run, p1=p1)
+  }, error=function(e){})
+}
+
+int_model <- function(times, states, parameters) {
+  with(as.list(c(states, parameters)), {
+    N   <- S+I+nTB+aTB+sTB+Tp+Ti+Td+Tr+Tt+Rn+Rt+Sx+Ix+nTBx+aTBx+sTBx+Tpx+Tix+Tdx+Trx+Ttx+Rnx+Rtx
+    foi <- beta*(t*(aTB+aTBx) + (sTB+sTBx))/N
+
+    dS   <- -(foi+mu)*S   + infclr*I + trtrec*Ti + mu*N + mustb*(sTB+sTBx)
+    dI   <- -(infclr+infntb+infatb+mu)*I + foi*(S+p*Rn+r*Rt)
+    dnTB <- -(ntbrec+ntbatb+mu)*nTB + infntb*I  + atbntb*aTB
+    daTB <- -(atbntb+atbstb+mu)*aTB + infatb*I  + ntbatb*nTB + stbatb*sTB
+    dsTB <- -(stbatb+stbtrt+mustb+mu)*sTB + atbstb*aTB
+    dTp  <- -(trtrec+mu)*Tp + stbtrt*sTB
+    dTi  <- -(trtrec+mu)*Ti
+    dTd  <- -(trtrec+mu)*Td
+    dTr  <- -(trtrec+mu)*Tr
+    dTt  <- -(trtrec+mu)*Tt
+    dRn  <- -(foi*p+mu)*Rn + ntbrec*nTB + trtrec*Tr
+    dRt  <- -(foi*r+mu)*Rt + trtrec*(Tp+Td+Tt)
+
+    dSx   <- -(foi+mu)*Sx   + infclr*Ix + trtrec*Tix
+    dIx   <- -(infclr+infntb+infatb+mu)*Ix + foi*(Sx+p*Rnx+r*Rtx)
+    dnTBx <- -(ntbrec+ntbatb+mu)*nTBx + infntb*Ix  + atbntb*aTBx
+    daTBx <- -(atbntb+atbstb+mu)*aTBx + infatb*Ix  + ntbatb*nTBx + stbatb*sTBx
+    dsTBx <- -(stbatb+stbtrt+mustb+mu)*sTBx + atbstb*aTBx
+    dTpx  <- -(trtrec+mu)*Tpx + stbtrt*sTBx
+    dTix  <- -(trtrec+mu)*Tix
+    dTdx  <- -(trtrec+mu)*Tdx
+    dTrx  <- -(trtrec+mu)*Trx
+    dTtx  <- -(trtrec+mu)*Ttx
+    dRnx  <- -(foi*p+mu)*Rnx + ntbrec*nTBx + trtrec*Trx
+    dRtx  <- -(foi*r+mu)*Rtx + trtrec*(Tpx+Tdx+Ttx)
+
+    dIc   <- atbstb*(aTB+aTBx)
+    dMs   <- mustb*(sTB+sTBx)
+
+    list(c(dS,dI,dnTB,daTB,dsTB,dTp,dTi,dTd,dTr,dTt,dRn,dRt,
+           dSx,dIx,dnTBx,daTBx,dsTBx,dTpx,dTix,dTdx,dTrx,dTtx,dRnx,dRtx, dIc, dMs))
+  })
+}
+
+int_event <- function(times, states, parameters){
+  with(as.list(c(states,parameters)),{
+    step <- times %% 12
+    prop <- max(12-step, 1)
+
+    if(step==0 && Sx!=0){
+      S=S+Sx; I=I+Ix; nTB=nTB+nTBx; aTB=aTB+aTBx; sTB=sTB+sTBx
+      Tp=Tp+Tpx; Ti=Ti+Tix; Td=Td+Tdx; Tr=Tr+Trx; Tt=Tt+Ttx; Rn=Rn+Rnx; Rt=Rt+Rtx
+      Sx=0; Ix=0; nTBx=0; aTBx=0; sTBx=0; Tpx=0; Tix=0; Tdx=0; Trx=0; Ttx=0; Rnx=0; Rtx=0
+    } else {
+      sc <-function(x)(x*popcov)/prop
+      mv <-function(x)(x*(1-popcov))/prop
+
+      Ss=sc(S); Is_=sc(I); nTBs=sc(nTB); aTBs=sc(aTB); sTBs=sc(sTB); Tps=sc(Tp); Tis=sc(Ti); Tds=sc(Td); Trs=sc(Tr); Tts=sc(Tt); Rns=sc(Rn); Rts=sc(Rt)
+      Sm=mv(S); Im=mv(I); nTBm=mv(nTB); aTBm=mv(aTB); sTBm=mv(sTB); Tpm=mv(Tp); Tim=mv(Ti); Tdm=mv(Td); Trm=mv(Tr); Ttm=mv(Tt); Rnm=mv(Rn); Rtm=mv(Rt)
+
+      S=S-Ss-Sm; I=I-Is_-Im; nTB=nTB-nTBs-nTBm; aTB=aTB-aTBs-aTBm; sTB=sTB-sTBs-sTBm
+      Tp=Tp-Tps-Tpm; Ti=Ti-Tis-Tim; Td=Td-Tds-Tdm; Tr=Tr-Trs-Trm; Tt=Tt-Tts-Ttm; Rn=Rn-Rns-Rnm; Rt=Rt-Rts-Rtm
+
+      Sx  =Sx  +Sm  +Ss  *((1-pos_screen_S)  +pos_screen_S *(1-pos_confirm_S))
+      Ix  =Ix  +Im  +Is_ *((1-pos_screen_I)  +pos_screen_I *(1-pos_confirm_I))
+      nTBx=nTBx+nTBm+nTBs*((1-pos_screen_nTB)+pos_screen_nTB*(1-pos_confirm_nTB))
+      aTBx=aTBx+aTBm+aTBs*((1-pos_screen_aTB)+pos_screen_aTB*(1-pos_confirm_aTB))
+      sTBx=sTBx+sTBm+sTBs*((1-pos_screen_sTB)+pos_screen_sTB*(1-pos_confirm_sTB))
+      Tpx =Tpx+Tpm+Tps
+      Tix =Tix+Tim+Tis+Ss*(pos_screen_S*pos_confirm_S)+Is_*(pos_screen_I*pos_confirm_I)
+      Tdx =Tdx+Tdm+Tds+nTBs*(pos_screen_nTB*pos_confirm_nTB)+aTBs*(pos_screen_aTB*pos_confirm_aTB)+sTBs*(pos_screen_sTB*pos_confirm_sTB)
+      Trx =Trx+Trm+Trs+Rns*(pos_screen_Rn*pos_confirm_Rn)
+      Ttx =Ttx+Ttm+Tts+Rts*(pos_screen_Rt*pos_confirm_Rt)
+      Rnx =Rnx+Rnm+Rns*((1-pos_screen_Rn)+pos_screen_Rn*(1-pos_confirm_Rn))
+      Rtx =Rtx+Rtm+Rts*((1-pos_screen_Rt)+pos_screen_Rt*(1-pos_confirm_Rt))
+    }
+    return(c(S,I,nTB,aTB,sTB,Tp,Ti,Td,Tr,Tt,Rn,Rt,Sx,Ix,nTBx,aTBx,sTBx,Tpx,Tix,Tdx,Trx,Ttx,Rnx,Rtx, Ic,Ms))
+  })
+}
+
+make_states <- function(base, t){
+  states_names <- c("S","I","nTB","aTB","sTB","Tp","Ti","Td","Tr","Tt","Rn","Rt","Sx","Ix","nTBx","aTBx","sTBx","Tpx","Tix","Tdx","Trx","Ttx","Rnx","Rtx","Ic","Ms")
+  sv <- setNames(rep(0, length(states_names)), states_names)
+  for(n in c("S","I","nTB","aTB","sTB","Tp","Rn","Rt")){
+    if(n=="Rn" && "Rm" %in% names(base)) sv["Rn"] <- base$Rm[t]
+    else if(n %in% names(base)) sv[n] <- base[[n]][t]
+  }
+  sv
+}
+
+uncert_perf <- function(test) {
+  setNames(runif(7, c(test$S_min, test$I_min, test$nTB_min, test$aTB_min, test$sTB_min, test$Rn_min, test$Rt_min),
+                   c(test$S_max, test$I_max, test$nTB_max, test$aTB_max, test$sTB_max, test$Rn_max, test$Rt_max)),
+           paste0("pos_perf_", c("S","I","nTB","aTB","sTB","Rn","Rt")))
+}
+
+testdata      <- read.csv("/content/testperformance.csv")
+scenario_names <- c("No intervention","Symptom+Xpert","CXR+Xpert","Xpert","CXR")
+scr_list <- list(testdata[testdata$id=="none",], testdata[testdata$id=="symptom",], testdata[testdata$id=="cxr",], testdata[testdata$id=="sputum",], testdata[testdata$id=="none",])
+cfm_list <- list(testdata[testdata$id=="none",], testdata[testdata$id=="xpert_confirm",], testdata[testdata$id=="xpert_confirm",], testdata[testdata$id=="xpert",], testdata[testdata$id=="cxr",])
+
+cov <- 0.5
+event_times <- seq(4671, 4671 + 59, 1)
+n_runs   <- length(good_params)
+all_runs <- list()
+
+for(i in 1:n_runs){
+  params_i <- good_params[[i]]$params
+  base_run <- good_params[[i]]$run
+  t_idx <- which.min(abs(base_run$time-4670))
+  sv <- make_states(base_run, t_idx)
+
+  for(s in 1:5){
+    if(s==1){
+      all_runs[[paste0("s",s,"_r",i)]] <- as.data.frame(ode(func=int_model, y=sv, parms=params_i, times=seq(4670,5000,1), method="lsoda"))
+    } else {
+      perf_s <- uncert_perf(scr_list[[s]]); names(perf_s) <- gsub("perf", "screen", names(perf_s))
+      perf_c <- uncert_perf(cfm_list[[s]]); names(perf_c) <- gsub("perf", "confirm", names(perf_c))
+      all_runs[[paste0("s",s,"_r",i)]] <- as.data.frame(ode(func=int_model, y=sv, parms=c(params_i, perf_s, perf_c, popcov=cov), times=seq(4670,5000,1), method="lsoda", events=list(func=int_event, time=event_times)))
+    }
+  }
+}
+
+scale_100k   <- 100000/pop
+month_to_yr  <- function(t) 2025 + (t-4670)/12
+scenario_cols <- c("black","#8B0000","#CD5C5C","#D2691E","#4682B4")
+
+process_df <- function(type) {
+  do.call(rbind, lapply(1:5, function(s){
+    mat <- do.call(rbind, lapply(1:n_runs, function(i){
+      res <- all_runs[[paste0("s",s,"_r",i)]]
+      if(is.null(res)) return(NULL)
+      val <- if(type=="inc") (res$aTB + res$aTBx) * good_params[[i]]$params$atbstb else (res$sTB + res$sTBx) * good_params[[i]]$params$mustb
+      val * 12 * scale_100k
+    }))
+    data.frame(year=month_to_yr(seq(4670,5000,1)), median=apply(mat,2,median), lo=apply(mat,2,quantile,0.025), hi=apply(mat,2,quantile,0.975), scenario=factor(scenario_names[s], levels=scenario_names))
+  }))
+}
+
+df_inc <- process_df("inc"); df_mort <- process_df("mort")
+shade  <- data.frame(xmin=2025, xmax=2030, ymin=0, ymax=Inf)
+
+make_panel <- function(df, ylabel) {
+  pcts <- df %>% filter(year >= 2034.5) %>% group_by(scenario) %>% summarise(y=mean(median)) %>% 
+          mutate(pct = paste0(round(100*(first(y)-y)/first(y),1), "%")) %>% filter(scenario != "No intervention")
+  
+  ggplot(df, aes(x=year, y=median, color=scenario, fill=scenario)) +
+    geom_rect(data=shade, aes(xmin=xmin,xmax=xmax, ymin=ymin,ymax=ymax), inherit.aes=F, fill="grey85", alpha=0.6) +
+    geom_ribbon(aes(ymin=lo,ymax=hi), alpha=0.15, color=NA) +
+    geom_line(linewidth=0.9) +
+    geom_text(data=pcts, aes(x=2035.3, y=y, label=pct), hjust=0, size=3.5, show.legend=F) +
+    scale_color_manual(values=scenario_cols) + scale_fill_manual(values=scenario_cols) +
+    labs(x="Year", y=ylabel, color="Algorithm", fill="Algorithm") +
+    theme_minimal() + theme(legend.position="bottom", plot.margin=margin(5,60,5,5,"pt")) +
+    coord_cartesian(xlim=c(2024.8, 2036.8), ylim=c(0, NA), clip="off")
+}
+
+combined <- grid.arrange(make_panel(df_inc, "sTB incidence per 100k") + theme(legend.position="none", axis.title.x=element_blank()), 
+                         make_panel(df_mort, "TB mortality per 100k"), ncol=1, 
+                         top=grid::textGrob(paste0("TB Intervention Impact (Coverage=",cov*100,"%)"), gp=grid::gpar(fontsize=13, fontface="bold")))
+
+ggsave("/content/Plots/TB_Impact.png", combined, width=10, height=12, dpi=150)
